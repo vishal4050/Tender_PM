@@ -7,6 +7,10 @@ import AppLayout from "../components/layout/AppLayout";
 import Login from "../pages/Login";
 import Dashboard from "../pages/Dashboard";
 import AccessDenied from "../pages/AccessDenied";
+import ManagerManagement from "../pages/ManagerManagement";
+
+import SupportStaff from "../pages/SupportStaff";
+import CreateTender from "../pages/tenders/CreateTender.jsx";
 
 function Placeholder({ title }) {
   return (
@@ -30,16 +34,23 @@ export default function AppRoutes() {
         }
       >
         <Route path="/dashboard" element={<Dashboard />} />
-
+        <Route
+  path="/managers"
+  element={<ManagerManagement />}
+/>
         <Route
           path="/tenders"
           element={<Placeholder title="Tenders" />}
         />
 
-        <Route
-          path="/tenders/create"
-          element={<Placeholder title="Create Tender" />}
-        />
+       <Route
+  path="/tenders/create"
+  element={
+    <ProtectedRoute allowedRoles={["LEADER", "MANAGER", "SUPPORT_STAFF"]}>
+      <CreateTender />
+    </ProtectedRoute>
+  }
+/>
 
         <Route
           path="/managers"
@@ -50,7 +61,16 @@ export default function AppRoutes() {
           path="/support-staff"
           element={<Placeholder title="Support Staff" />}
         />
+          
+ <Route
+  path="/support-staff"
+  element={<Placeholder title="Support Staff" />}
+/>
 
+<Route
+  path="/manager/support-staff"
+  element={<SupportStaff />}
+/>
         <Route
           path="/my-support-staff"
           element={<Placeholder title="My Support Staff" />}
@@ -81,3 +101,4 @@ export default function AppRoutes() {
     </Routes>
   );
 }
+

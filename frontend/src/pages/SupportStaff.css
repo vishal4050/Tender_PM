@@ -1,0 +1,263 @@
+
+.support-page {
+  padding: 32px;
+  background: #f5f7fb;
+  min-height: 100vh;
+  color: #172b4d;
+}
+
+.support-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+  gap: 20px;
+}
+
+.support-breadcrumb {
+  font-size: 11px;
+  font-weight: 700;
+  color: #687b98;
+  letter-spacing: 1px;
+}
+
+.support-header h1 {
+  font-size: 28px;
+  margin: 10px 0 6px;
+}
+
+.support-header p,
+.card-heading p,
+.list-heading p {
+  color: #718096;
+  font-size: 14px;
+  margin: 0;
+}
+
+.manager-badge {
+  background: #e8efff;
+  color: #2454a6;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.support-content {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.9fr) minmax(350px, 1.1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.support-form-card,
+.support-list-card {
+  background: white;
+  padding: 25px;
+  border: 1px solid #e6eaf0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(20, 40, 80, 0.04);
+}
+
+.card-heading,
+.list-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 25px;
+}
+
+.card-heading h2,
+.list-heading h2 {
+  font-size: 18px;
+  margin: 0 0 7px;
+}
+
+.staff-icon {
+  width: 40px;
+  height: 40px;
+  background: #eaf0ff;
+  color: #2454a6;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  font-size: 24px;
+}
+
+.form-group {
+  margin-bottom: 21px;
+}
+
+.form-group label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+
+.form-group input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px;
+  border: 1px solid #dce2eb;
+  border-radius: 7px;
+  font-size: 14px;
+  outline: none;
+}
+
+.form-group input:focus {
+  border-color: #3568c0;
+  box-shadow: 0 0 0 3px rgba(53, 104, 192, 0.1);
+}
+
+.form-group input:disabled {
+  background: #f5f6f8;
+}
+
+.form-group small {
+  display: block;
+  color: #7a8799;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.add-staff-button {
+  width: 100%;
+  border: none;
+  border-radius: 7px;
+  padding: 14px;
+  background: #174ea6;
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.add-staff-button:hover {
+  background: #103d87;
+}
+
+.add-staff-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.form-message {
+  padding: 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.form-message.error {
+  color: #b42318;
+  background: #fef0ef;
+}
+
+.form-message.success {
+  color: #167344;
+  background: #eaf8f0;
+}
+
+.staff-count {
+  background: #eaf0ff;
+  color: #2454a6;
+  padding: 7px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.empty-staff {
+  padding: 45px 10px;
+  text-align: center;
+}
+
+.empty-icon {
+  font-size: 35px;
+  color: #9aabc3;
+}
+
+.empty-staff h3 {
+  font-size: 15px;
+  margin-bottom: 7px;
+}
+
+.empty-staff p {
+  font-size: 13px;
+  color: #8995a6;
+}
+
+.staff-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.staff-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 0;
+  border-top: 1px solid #edf0f5;
+}
+
+.staff-avatar {
+  width: 39px;
+  height: 39px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #e8efff;
+  color: #2454a6;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+}
+
+.staff-details {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.staff-details strong {
+  font-size: 13px;
+}
+
+.staff-details span {
+  color: #8995a6;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.active-status {
+  color: #16804a;
+  background: #e9f8ef;
+  border-radius: 20px;
+  padding: 6px 9px;
+  font-size: 11px;
+}
+
+@media (max-width: 850px) {
+  .support-content {
+    grid-template-columns: 1fr;
+  }
+
+  .support-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 500px) {
+  .support-page {
+    padding: 18px;
+  }
+
+  .support-form-card,
+  .support-list-card {
+    padding: 18px;
+  }
+}

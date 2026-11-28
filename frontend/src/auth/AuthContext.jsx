@@ -1,67 +1,82 @@
-import { createContext, useContext, useMemo, useState } from "react";
-import { ROLES } from "./roles";
+
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  useEffect,
+  useCallback,
+} from "react";
+
+import { apiRequest, API_URL } from "../services/api.js";
 
 const AuthContext = createContext(null);
 
-const MOCK_USERS = [
-  {
-    id: "user-001",
-    email: "leader@company.com",
-    name: "System Leader",
-    role: ROLES.LEADER,
-    status: "ACTIVE",
-  },
-  {
-    id: "user-002",
-    email: "manager@company.com",
-    name: "Manager One",
-    role: ROLES.MANAGER,
-    status: "ACTIVE",
-  },
-  {
-    id: "user-003",
-    email: "support@company.com",
-    name: "Support Staff One",
-    role: ROLES.SUPPORT_STAFF,
-    status: "ACTIVE",
-  },
-];
+function normalizeUser(data) {
+  const employee = data.employee || data.user || data;
+
+  return {
+    id: employee.id,
+    email: employee.email,
+    name: employee.displayName || employee.display_name,
+    role: employee.role,
+    status:
+      employee.isActive === false || employee.is_active === false
+        ? "INACTIVE"
+        : "ACTIVE",
+  };
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
-  function login(email) {
-    const normalizedEmail = email.trim().toLowerCase();
+  // Verify an existing backend session when the application loads.
+  const checkSession = useCallback(async () => {
+    try {
+      const data = await apiRequest("/api/auth/me");
+      setUser(normalizeUser(data));
+    } catch (error) {
+      setUser(null);
 
-    const foundUser = MOCK_USERS.find(
-      (item) => item.email.toLowerCase() === normalizedEmail
-    );
-
-    if (!foundUser) {
-      throw new Error("No active user found with this official email ID.");
+      if (error.message !== "Authentication required.") {
+        console.error("Session verification:", error.message);
+      }
+    } finally {
+      setAuthLoading(false);
     }
+  }, []);
 
-    if (foundUser.status !== "ACTIVE") {
-      throw new Error("This user account is not active.");
+  useEffect(() => {
+    checkSession();
+  }, [checkSession]);
+
+  // Microsoft handles authentication through a browser redirect.
+  const loginWithMicrosoft = useCallback(() => {
+    window.location.assign(`${API_URL}/api/auth/microsoft`);
+  }, []);
+
+  // End the backend session.
+  const logout = useCallback(async () => {
+    try {
+      await apiRequest("/api/auth/logout", {
+        method: "POST",
+      });
+    } finally {
+      setUser(null);
     }
-
-    setUser(foundUser);
-
-    return foundUser;
-  }
-
-  function logout() {
-    setUser(null);
-  }
+  }, []);
 
   const value = useMemo(
     () => ({
       user,
+      authLoading,
       isAuthenticated: Boolean(user),
-      login,
+      loginWithMicrosoft,
       logout,
+      refreshUser: checkSession,
     }),
-    [user]
+    [user, authLoading, loginWithMicrosoft, logout, checkSession]
   );
 
   return (
