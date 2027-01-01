@@ -1,16 +1,18 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 
-import { ProtectedRoute } from "../auth/ProtectedRoute";
+import { ProtectedRoute } from "../../auth/ProtectedRoute.jsx";
 
-import AppLayout from "../components/layout/AppLayout";
+import AppLayout from "../../components/layout/AppLayout.jsx";
 
-import Login from "../pages/Login";
-import Dashboard from "../pages/Dashboard";
-import AccessDenied from "../pages/AccessDenied";
-import ManagerManagement from "../pages/ManagerManagement";
+import Login from "../Login.jsx";
+import Dashboard from "../Dashboard.jsx";
+import AccessDenied from "../AccessDenied.jsx";
+import ManagerManagement from "../ManagerManagement.jsx";
 
-import SupportStaff from "../pages/SupportStaff";
-import CreateTender from "../pages/tenders/CreateTender.jsx";
+import SupportStaff from "../SupportStaff.jsx";
+import CreateTender from "./CreateTender.jsx";
+import TenderList from "./TenderList.jsx";
+import TenderView from "./TenderView.jsx";
 
 function Placeholder({ title }) {
   return (
@@ -38,10 +40,6 @@ export default function AppRoutes() {
   path="/managers"
   element={<ManagerManagement />}
 />
-        <Route
-          path="/tenders"
-          element={<Placeholder title="Tenders" />}
-        />
 
        <Route
   path="/tenders/create"
@@ -50,7 +48,8 @@ export default function AppRoutes() {
       <CreateTender />
     </ProtectedRoute>
   }
-/>
+/>  <Route path="/tenders" element={<TenderList />} />
+   <Route path="/tenders/:id" element={<TenderView />} />
 
         <Route
           path="/managers"
