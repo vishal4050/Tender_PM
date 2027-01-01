@@ -478,3 +478,10 @@
     width: 100%;
   }
 }
+.group-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.group-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 10px; border-radius: 999px;
+  background: #e8eefc; font-weight: 600; font-size: 13px;
+}
+.group-chip button { border: 0; background: none; cursor: pointer; font-size: 16px; line-height: 1; }

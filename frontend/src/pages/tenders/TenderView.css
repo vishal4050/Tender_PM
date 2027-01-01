@@ -1,0 +1,106 @@
+/* Layout comes from CreateTender.css. This file only adds what the view page needs. */
+
+.tv-back {
+  display: block;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tv-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 28px;
+  margin-top: 12px;
+}
+
+.tv-summary span:not(.tv-badge) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tv-summary small {
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.tv-badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.tv-badge-draft { background: #fbefd0; color: #7a4f00; }
+.tv-badge-published { background: #dcf1e4; color: #14603a; }
+.tv-badge-closed { background: #e4e7ea; color: #3d4a54; }
+
+/* Read-only look: the same fields as the create form, switched off */
+
+.tv-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tv-fieldset:disabled input,
+.tv-fieldset:disabled select,
+.tv-fieldset:disabled textarea {
+  opacity: 1;
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
+  background: rgba(127, 127, 127, 0.08);
+  cursor: default;
+}
+
+.tv-fieldset:disabled ::placeholder {
+  color: transparent;
+}
+
+.tv-fieldset:disabled .group-chip button {
+  display: none;
+}
+
+.tv-action-group {
+  display: flex;
+  gap: 10px;
+}
+
+/* Material group chips (also used by the editor) */
+
+.group-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #dcebf1;
+  color: #124b60;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.group-chip button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}

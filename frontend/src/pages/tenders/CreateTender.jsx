@@ -223,11 +223,76 @@ function Field({ field, value, onChange }) {
 }
 
 /* ==================================================
+   MATERIAL / SERVICE GROUP INPUT
+   Type a code like W10 and press Enter or comma.
+================================================== */
+
+function MaterialGroupInput({ value, onChange, disabled }) {
+  const [text, setText] = useState("");
+
+  function addFromText() {
+    const codes = text
+      .split(/[,\s]+/)
+      .map((code) => code.trim().toUpperCase())
+      .filter(Boolean);
+
+    if (codes.length) {
+      onChange([...new Set([...value, ...codes])]);
+    }
+
+    setText("");
+  }
+
+  return (
+    <div className="form-field full-width">
+      <label htmlFor="material_groups">Material / Service Group</label>
+
+      {value.length > 0 && (
+        <div className="group-chips">
+          {value.map((code) => (
+            <span className="group-chip" key={code}>
+              {code}
+
+              <button
+                type="button"
+                aria-label={`Remove ${code}`}
+                disabled={disabled}
+                onClick={() =>
+                  onChange(value.filter((item) => item !== code))
+                }
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <input
+        id="material_groups"
+        value={text}
+        disabled={disabled}
+        placeholder="Type a group such as W10 and press Enter or comma"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === ",") {
+            event.preventDefault();
+            addFromText();
+          }
+        }}
+        onBlur={addFromText}
+      />
+    </div>
+  );
+}
+
+/* ==================================================
    CREATE TENDER
 ================================================== */
 
 export default function CreateTender() {
   const [form, setForm] = useState(initialForm);
+  const [materialGroups, setMaterialGroups] = useState([]);
 
   const [employee, setEmployee] = useState(null);
   const [employeeLoading, setEmployeeLoading] = useState(true);
@@ -368,6 +433,16 @@ export default function CreateTender() {
   }
 
   /* --------------------------------
+     CHANGE MATERIAL / SERVICE GROUPS
+  -------------------------------- */
+
+  function handleMaterialGroupsChange(nextGroups) {
+    setMaterialGroups(nextGroups);
+    setMessage("");
+    setError("");
+  }
+
+  /* --------------------------------
      CHANGE MANAGER
   -------------------------------- */
 
@@ -424,6 +499,7 @@ export default function CreateTender() {
       const payload = {
         group_number: 1,
         group_data: groupData,
+        material_groups: materialGroups,
       };
 
       /*
@@ -476,6 +552,9 @@ export default function CreateTender() {
         method: "PUT",
         body: JSON.stringify({
           group_data: groupData,
+          ...(groupNumber === 1 && {
+            material_groups: materialGroups,
+          }),
         }),
       }
     );
@@ -520,7 +599,7 @@ export default function CreateTender() {
         setMessage(
           "Tender Evaluation saved. Negotiation & TEC skipped."
         );
-      } else if (currentStep < 7) {
+      } else if (currentStep < groups.length - 1) {
         setCurrentStep((previous) => previous + 1);
 
         setMessage("Section saved successfully.");
@@ -795,7 +874,7 @@ export default function CreateTender() {
             {/* GROUP HEADER */}
 
             <div className="step-heading">
-              <span>SECTION {currentStep + 1} OF 8</span>
+              <span>SECTION {currentStep + 1} OF {groups.length}</span>
 
               <h2>{activeGroup.title}</h2>
 
@@ -825,6 +904,16 @@ export default function CreateTender() {
                     onChange={handleChange}
                   />
                 ))}
+
+                {/* MATERIAL / SERVICE GROUP (Section 1 only) */}
+
+                {currentStep === 0 && (
+                  <MaterialGroupInput
+                    value={materialGroups}
+                    onChange={handleMaterialGroupsChange}
+                    disabled={saving}
+                  />
+                )}
               </div>
             )}
 
@@ -848,7 +937,7 @@ export default function CreateTender() {
               >
                 {saving
                   ? "Saving..."
-                  : currentStep === 7
+                  : currentStep === groups.length - 1
                   ? "Complete Tender"
                   : "Save & Continue"}
               </button>
