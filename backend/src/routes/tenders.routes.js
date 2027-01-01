@@ -15,7 +15,17 @@ router.use(requireAuth);
 function getRole(employee) {
   return String(employee?.role || "").toUpperCase();
 }
+const AUDIT_ENABLED = false; // set to true after audit_logs is fixed
 
+async function writeAudit(db, actorId, action, entityId, details) {
+  if (!AUDIT_ENABLED) return;
+
+  await db.query(
+    `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+     VALUES ($1, $2, 'tender', $3, $4::jsonb)`,
+    [actorId, action, entityId, JSON.stringify(details)]
+  );
+}
 function isValidUUID(value) {
   return (
     typeof value === "string" &&
@@ -30,6 +40,98 @@ function isValidObject(value) {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value)
+  );
+}
+
+/* Shared access rule for a single tender.
+   `db` can be the pool or a transaction client. */
+async function canAccessTender(db, employee, tender) {
+  const role = getRole(employee);
+
+  if (role === "LEADER") return true;
+
+  if (role === "MANAGER") {
+    return (
+      tender.manager_id === employee.id ||
+      (tender.manager_id === null && tender.created_by === employee.id)
+    );
+  }
+
+  if (role === "SUPPORT_STAFF") {
+    if (tender.manager_id === null) {
+      return tender.created_by === employee.id;
+    }
+
+    const result = await db.query(
+      `SELECT 1
+       FROM manager_support_assignments
+       WHERE manager_id = $1
+         AND support_staff_id = $2`,
+      [tender.manager_id, employee.id]
+    );
+
+    return result.rowCount > 0;
+  }
+
+  return false;
+}
+
+/* ==================================================
+   MATERIAL / SERVICE GROUP HELPERS
+================================================== */
+
+// Accepts ["w10","W01"] or "w10, w01". Returns { groups } or { error }.
+function normalizeMaterialGroups(raw) {
+  if (raw === undefined || raw === null || raw === "") {
+    return { groups: [] };
+  }
+
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+    ? raw.split(",")
+    : null;
+
+  if (!list) {
+    return {
+      error: "material_groups must be an array or comma-separated text.",
+    };
+  }
+
+  const groups = [
+    ...new Set(
+      list
+        .map((g) => String(g).trim().toUpperCase())
+        .filter(Boolean)
+    ),
+  ];
+
+  if (groups.length > 50) {
+    return { error: "A maximum of 50 groups is allowed." };
+  }
+
+  const bad = groups.find((g) => !/^[A-Z0-9_-]{1,20}$/.test(g));
+
+  if (bad) {
+    return { error: `Invalid material/service group: ${bad}` };
+  }
+
+  return { groups };
+}
+
+// Replaces the tender's groups. Run inside an open transaction.
+async function replaceMaterialGroups(client, tenderId, groups, employeeId) {
+  await client.query(
+    `DELETE FROM tender_material_groups WHERE tender_id = $1`,
+    [tenderId]
+  );
+
+  if (groups.length === 0) return;
+
+  await client.query(
+    `INSERT INTO tender_material_groups (tender_id, group_code, created_by)
+     SELECT $1, UNNEST($2::text[]), $3`,
+    [tenderId, groups, employeeId]
   );
 }
 
@@ -148,7 +250,16 @@ router.get("/", async (req, res, next) => {
           m.email AS manager_email,
 
           c.display_name AS creator_name,
-          c.email AS created_by_email
+          c.email AS created_by_email,
+
+          COALESCE(
+            (
+              SELECT ARRAY_AGG(g.group_code ORDER BY g.group_code)
+              FROM tender_material_groups g
+              WHERE g.tender_id = t.id
+            ),
+            ARRAY[]::text[]
+          ) AS material_groups
 
        FROM tenders t
 
@@ -233,7 +344,8 @@ router.get("/", async (req, res, next) => {
    {
        group_number: 1,
        group_data: {},
-       manager_id: "UUID" // optional
+       manager_id: "UUID",          // optional
+       material_groups: ["W10"]     // optional
    }
 ================================================== */
 
@@ -241,11 +353,7 @@ router.post(
   "/",
   requireRole("LEADER", "MANAGER", "SUPPORT_STAFF"),
   async (req, res, next) => {
-    const {
-      group_number,
-      group_data,
-      tender_number,
-    } = req.body || {};
+    const { group_number, group_data } = req.body || {};
 
     const role = getRole(req.employee);
 
@@ -287,45 +395,95 @@ router.post(
     }
 
     /* ------------------------------------------
-       VALIDATE TENDER NUMBER
+       VALIDATE SAP PR NUMBER
     ------------------------------------------ */
 
     if (
-      tender_number !== undefined &&
-      tender_number !== null &&
-      (
-        typeof tender_number !== "string" ||
-        tender_number.trim().length > 100
-      )
+      typeof group_data.prNo !== "string" ||
+      !group_data.prNo.trim() ||
+      group_data.prNo.trim().length > 100
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid tender number.",
+        message: "Valid SAP PR Number is required.",
       });
     }
 
+    const tenderNumber = group_data.prNo.trim();
+
     /* ------------------------------------------
-       RESPONSIBLE MANAGER
-
-       OPTIONAL.
-
-       No mandatory manager validation.
-
-       If the frontend sends manager_id:
-           Save it.
-
-       If frontend sends no manager_id:
-           Save NULL.
-
-       The authenticated creator is always saved
-       separately in created_by.
+       VALIDATE MATERIAL / SERVICE GROUPS
+       (optional, e.g. W10, W01)
     ------------------------------------------ */
 
-    const managerId = req.body.manager_id || null;
+    const { groups: materialGroups, error: groupsError } =
+      normalizeMaterialGroups(req.body.material_groups);
+
+    if (groupsError) {
+      return res.status(400).json({
+        success: false,
+        message: groupsError,
+      });
+    }
 
     let client;
 
     try {
+      /* ------------------------------------------
+         RESPONSIBLE MANAGER (OPTIONAL)
+      ------------------------------------------ */
+
+      let managerId = req.body.manager_id || null;
+
+      // Logged-in Manager is automatically assigned to himself.
+      if (role === "MANAGER") {
+        managerId = req.employee.id;
+      }
+
+      if (managerId && !isValidUUID(managerId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid manager.",
+        });
+      }
+
+      // Validate selected manager.
+      if (managerId) {
+        const managerCheck = await pool.query(
+          `SELECT id
+           FROM employees
+           WHERE id = $1
+             AND role = 'MANAGER'
+             AND is_active = TRUE`,
+          [managerId]
+        );
+
+        if (managerCheck.rowCount === 0) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid or inactive manager.",
+          });
+        }
+      }
+
+      // Support Staff can only select an assigned manager.
+      if (role === "SUPPORT_STAFF" && managerId) {
+        const assignmentCheck = await pool.query(
+          `SELECT 1
+           FROM manager_support_assignments
+           WHERE manager_id = $1
+             AND support_staff_id = $2`,
+          [managerId, req.employee.id]
+        );
+
+        if (assignmentCheck.rowCount === 0) {
+          return res.status(403).json({
+            success: false,
+            message: "You are not assigned to this manager.",
+          });
+        }
+      }
+
       client = await pool.connect();
 
       await client.query("BEGIN");
@@ -354,7 +512,7 @@ router.post(
             created_at,
             updated_at`,
         [
-          tender_number?.trim() || null,
+          tenderNumber,
           group_data.description.trim(),
           managerId,
           req.employee.id,
@@ -384,6 +542,17 @@ router.post(
       );
 
       /* ------------------------------------------
+         SAVE MATERIAL / SERVICE GROUPS
+      ------------------------------------------ */
+
+      await replaceMaterialGroups(
+        client,
+        tender.id,
+        materialGroups,
+        req.employee.id
+      );
+
+      /* ------------------------------------------
          AUDIT LOG
       ------------------------------------------ */
 
@@ -406,7 +575,8 @@ router.post(
             creatorEmail: req.employee.email,
             creatorRole: role,
 
-            managerId: managerId,
+            managerId,
+            materialGroups,
 
             groupNumber: 1,
           }),
@@ -422,7 +592,7 @@ router.post(
       return res.status(201).json({
         success: true,
         message: "Tender created successfully. Group 1 saved.",
-        tender,
+        tender: { ...tender, material_groups: materialGroups },
         tenderId: tender.id,
       });
     } catch (error) {
@@ -461,6 +631,9 @@ router.post(
 
    Groups 6 and 7:
        Reserved.
+
+   Group 1 may also carry:
+       material_groups: ["W10", "W01"]
 
    Access:
 
@@ -539,6 +712,25 @@ router.put(
       });
     }
 
+    /* ------------------------------------------
+       VALIDATE MATERIAL / SERVICE GROUPS
+    ------------------------------------------ */
+
+    let materialGroups;
+
+    if (groupNumber === 1 && req.body.material_groups !== undefined) {
+      const result = normalizeMaterialGroups(req.body.material_groups);
+
+      if (result.error) {
+        return res.status(400).json({
+          success: false,
+          message: result.error,
+        });
+      }
+
+      materialGroups = result.groups;
+    }
+
     let client;
 
     try {
@@ -580,39 +772,7 @@ router.put(
          ACCESS CONTROL
       ------------------------------------------ */
 
-      let allowed = false;
-
-      if (role === "LEADER") {
-        allowed = true;
-      }
-
-      if (role === "MANAGER") {
-        allowed =
-          tender.manager_id === req.employee.id ||
-          (
-            tender.manager_id === null &&
-            tender.created_by === req.employee.id
-          );
-      }
-
-      if (role === "SUPPORT_STAFF") {
-        if (tender.manager_id === null) {
-          allowed = tender.created_by === req.employee.id;
-        } else {
-          const assignmentResult = await client.query(
-            `SELECT 1
-             FROM manager_support_assignments
-             WHERE manager_id = $1
-               AND support_staff_id = $2`,
-            [
-              tender.manager_id,
-              req.employee.id,
-            ]
-          );
-
-          allowed = assignmentResult.rowCount > 0;
-        }
-      }
+      const allowed = await canAccessTender(client, req.employee, tender);
 
       if (!allowed) {
         await client.query("ROLLBACK");
@@ -682,6 +842,19 @@ router.put(
       );
 
       /* ------------------------------------------
+         SAVE MATERIAL / SERVICE GROUPS (Group 1)
+      ------------------------------------------ */
+
+      if (groupNumber === 1 && materialGroups !== undefined) {
+        await replaceMaterialGroups(
+          client,
+          tender.id,
+          materialGroups,
+          req.employee.id
+        );
+      }
+
+      /* ------------------------------------------
          AUDIT LOG
       ------------------------------------------ */
 
@@ -704,6 +877,7 @@ router.put(
             employeeEmail: req.employee.email,
             employeeRole: role,
             groupNumber,
+            ...(materialGroups !== undefined && { materialGroups }),
           }),
         ]
       );
@@ -732,6 +906,202 @@ router.put(
   }
 );
 
+/* ==================================================
+   GET MATERIAL / SERVICE GROUPS OF A TENDER
+
+   GET /api/tenders/:id/material-groups
+================================================== */
+
+/* ==================================================
+   LIST / FILTER SUPPORT
+================================================== */
+
+// Same visibility rules as before, as one reusable fragment.
+// Expects $1 = role, $2 = employee id, and the alias "t" for tenders.
+const ACCESS_SQL = `
+  (
+    $1 = 'LEADER'
+    OR (
+      $1 = 'MANAGER'
+      AND (
+        t.manager_id = $2
+        OR (t.manager_id IS NULL AND t.created_by = $2)
+      )
+    )
+    OR (
+      $1 = 'SUPPORT_STAFF'
+      AND (
+        EXISTS (
+          SELECT 1 FROM manager_support_assignments a
+          WHERE a.manager_id = t.manager_id
+            AND a.support_staff_id = $2
+        )
+        OR (t.manager_id IS NULL AND t.created_by = $2)
+      )
+    )
+  )`;
+
+const SORTS = {
+  newest: "t.created_at DESC",
+  oldest: "t.created_at ASC",
+  number: "t.tender_number ASC NULLS LAST, t.created_at DESC",
+  manager: "m.display_name ASC NULLS LAST, t.created_at DESC",
+  group: `(SELECT MIN(x.group_code)
+           FROM tender_material_groups x
+           WHERE x.tender_id = t.id) ASC NULLS LAST,
+          t.created_at DESC`,
+};
+
+/* GET /api/tenders/filters  -> options for the filter dropdowns */
+router.get("/filters", async (req, res, next) => {
+  try {
+    const params = [getRole(req.employee), req.employee.id];
+
+    const [managers, groups] = await Promise.all([
+      pool.query(
+        `SELECT DISTINCT m.id, m.display_name
+         FROM tenders t
+         JOIN employees m ON m.id = t.manager_id
+         WHERE t.is_deleted = FALSE AND ${ACCESS_SQL}
+         ORDER BY m.display_name`,
+        params
+      ),
+      pool.query(
+        `SELECT DISTINCT g.group_code
+         FROM tender_material_groups g
+         JOIN tenders t ON t.id = g.tender_id
+         WHERE t.is_deleted = FALSE AND ${ACCESS_SQL}
+         ORDER BY g.group_code`,
+        params
+      ),
+    ]);
+
+    return res.json({
+      success: true,
+      managers: managers.rows,
+      groups: groups.rows.map((r) => r.group_code),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* GET /api/tenders?manager_id=&group=&status=&tender_type=&q=&sort=&page=&page_size= */
+// router.get("/", async (req, res, next) => {
+//   try {
+//     const role = getRole(req.employee);
+//     const { manager_id, group, status, tender_type, q, sort } = req.query;
+
+//     const params = [role, req.employee.id];
+//     const filters = [];
+
+//     if (manager_id === "none") {
+//       filters.push("t.manager_id IS NULL");
+//     } else if (manager_id) {
+//       if (!isValidUUID(manager_id)) {
+//         return res.status(400).json({ success: false, message: "Invalid manager." });
+//       }
+//       params.push(manager_id);
+//       filters.push(`t.manager_id = $${params.length}`);
+//     }
+
+//     if (group) {
+//       const code = String(group).trim().toUpperCase();
+//       if (!/^[A-Z0-9_-]{1,20}$/.test(code)) {
+//         return res.status(400).json({ success: false, message: "Invalid material group." });
+//       }
+//       params.push(code);
+//       filters.push(
+//         `EXISTS (SELECT 1 FROM tender_material_groups mg
+//                  WHERE mg.tender_id = t.id AND mg.group_code = $${params.length})`
+//       );
+//     }
+
+//     if (status) {
+//       if (!["DRAFT", "PUBLISHED", "CLOSED"].includes(status)) {
+//         return res.status(400).json({ success: false, message: "Invalid status." });
+//       }
+//       params.push(status);
+//       filters.push(`t.status = $${params.length}`);
+//     }
+
+//     if (tender_type) {
+//       params.push(String(tender_type));
+//       filters.push(`g1.group_data ->> 'tenderType' = $${params.length}`);
+//     }
+
+//     if (q && String(q).trim()) {
+//       const escaped = String(q).trim().replace(/[\\%_]/g, "\\$&");
+//       params.push(`%${escaped}%`);
+//       filters.push(
+//         `(t.tender_number ILIKE $${params.length}
+//           OR t.description ILIKE $${params.length})`
+//       );
+//     }
+
+//     const orderBy = SORTS[sort] || SORTS.newest;
+
+//     const pageSize = Math.min(Math.max(parseInt(req.query.page_size, 10) || 20, 1), 100);
+//     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+
+//     params.push(pageSize, (page - 1) * pageSize);
+//     const limitParam = params.length - 1;
+//     const offsetParam = params.length;
+
+//     const result = await pool.query(
+//       `SELECT
+//           t.id,
+//           t.tender_number,
+//           t.description,
+//           t.manager_id,
+//           t.created_by,
+//           t.status,
+//           t.created_at,
+//           t.updated_at,
+
+//           m.display_name AS manager_name,
+//           m.email AS manager_email,
+//           c.display_name AS creator_name,
+//           c.email AS created_by_email,
+
+//           g1.group_data ->> 'tenderType' AS tender_type,
+//           g1.group_data ->> 'department' AS department,
+
+//           COALESCE(
+//             (SELECT ARRAY_AGG(mg.group_code ORDER BY mg.group_code)
+//              FROM tender_material_groups mg
+//              WHERE mg.tender_id = t.id),
+//             ARRAY[]::text[]
+//           ) AS material_groups,
+
+//           COUNT(*) OVER() AS total
+
+//        FROM tenders t
+//        LEFT JOIN employees m ON m.id = t.manager_id
+//        LEFT JOIN employees c ON c.id = t.created_by
+//        LEFT JOIN tender_group_data g1
+//               ON g1.tender_id = t.id AND g1.group_number = 1
+
+//        WHERE t.is_deleted = FALSE
+//          AND ${ACCESS_SQL}
+//          ${filters.map((f) => `AND ${f}`).join("\n")}
+
+//        ORDER BY ${orderBy}
+//        LIMIT $${limitParam} OFFSET $${offsetParam}`,
+//       params
+//     );
+
+//     return res.json({
+//       success: true,
+//       tenders: result.rows.map(({ total, ...row }) => row),
+//       total: result.rows.length ? Number(result.rows[0].total) : 0,
+//       page,
+//       pageSize,
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// });
 /* ==================================================
    PATCH TENDER
 
@@ -885,39 +1255,7 @@ router.patch(
 
       const role = getRole(req.employee);
 
-      let allowed = false;
-
-      if (role === "LEADER") {
-        allowed = true;
-      }
-
-      if (role === "MANAGER") {
-        allowed =
-          tender.manager_id === req.employee.id ||
-          (
-            tender.manager_id === null &&
-            tender.created_by === req.employee.id
-          );
-      }
-
-      if (role === "SUPPORT_STAFF") {
-        if (tender.manager_id === null) {
-          allowed = tender.created_by === req.employee.id;
-        } else {
-          const assignmentResult = await pool.query(
-            `SELECT 1
-             FROM manager_support_assignments
-             WHERE manager_id = $1
-               AND support_staff_id = $2`,
-            [
-              tender.manager_id,
-              req.employee.id,
-            ]
-          );
-
-          allowed = assignmentResult.rowCount > 0;
-        }
-      }
+      const allowed = await canAccessTender(pool, req.employee, tender);
 
       if (!allowed) {
         return res.status(403).json({
@@ -1013,7 +1351,95 @@ router.patch(
     }
   }
 );
+/* GET /api/tenders/:id  -> one tender with all section data */
+router.get(
+  "/:id",
+  requireRole("LEADER", "MANAGER", "SUPPORT_STAFF"),
+  async (req, res, next) => {
+    try {
+      if (!isValidUUID(req.params.id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid Tender ID.",
+        });
+      }
 
+      const tenderResult = await pool.query(
+        `SELECT
+            t.id,
+            t.tender_number,
+            t.description,
+            t.manager_id,
+            t.created_by,
+            t.status,
+            t.created_at,
+            t.updated_at,
+
+            m.display_name AS manager_name,
+            m.email        AS manager_email,
+            c.display_name AS creator_name,
+            c.email        AS created_by_email
+
+         FROM tenders t
+         LEFT JOIN employees m ON m.id = t.manager_id
+         LEFT JOIN employees c ON c.id = t.created_by
+
+         WHERE t.id = $1
+           AND t.is_deleted = FALSE`,
+        [req.params.id]
+      );
+
+      if (tenderResult.rowCount === 0) {
+        return res.status(404).json({
+          success: false,
+          message: "Tender not found.",
+        });
+      }
+
+      const tender = tenderResult.rows[0];
+
+      if (!(await canAccessTender(pool, req.employee, tender))) {
+        return res.status(403).json({
+          success: false,
+          message: "You do not have permission to view this tender.",
+        });
+      }
+
+      const [groupResult, materialResult] = await Promise.all([
+        pool.query(
+          `SELECT group_number, group_data
+           FROM tender_group_data
+           WHERE tender_id = $1
+           ORDER BY group_number ASC`,
+          [tender.id]
+        ),
+        pool.query(
+          `SELECT group_code
+           FROM tender_material_groups
+           WHERE tender_id = $1
+           ORDER BY group_code ASC`,
+          [tender.id]
+        ),
+      ]);
+
+      const groups = {};
+
+      for (const row of groupResult.rows) {
+        groups[row.group_number] = row.group_data;
+      }
+
+      return res.json({
+        success: true,
+        tender,
+        materialGroups: materialResult.rows.map((r) => r.group_code),
+        groups,
+        savedGroupNumbers: groupResult.rows.map((r) => r.group_number),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 /* ==================================================
    EXPORT ROUTER
 ================================================== */
